@@ -87,16 +87,15 @@ int msgpack_pack_object(msgpack_packer* pk, msgpack_object d)
             if(ret < 0) {
                 return ret;
             }
-            else {
+            else if(d.via.array.size != 0) {
                 msgpack_object* o = d.via.array.ptr;
                 msgpack_object* const oend = d.via.array.ptr + d.via.array.size;
                 for(; o != oend; ++o) {
                     ret = msgpack_pack_object(pk, *o);
                     if(ret < 0) { return ret; }
                 }
-
-                return 0;
             }
+            return 0;
         }
 
     case MSGPACK_OBJECT_MAP:
@@ -105,7 +104,7 @@ int msgpack_pack_object(msgpack_packer* pk, msgpack_object d)
             if(ret < 0) {
                 return ret;
             }
-            else {
+            else if(d.via.map.size != 0) {
                 msgpack_object_kv* kv = d.via.map.ptr;
                 msgpack_object_kv* const kvend = d.via.map.ptr + d.via.map.size;
                 for(; kv != kvend; ++kv) {
@@ -114,9 +113,8 @@ int msgpack_pack_object(msgpack_packer* pk, msgpack_object d)
                     ret = msgpack_pack_object(pk, kv->val);
                     if(ret < 0) { return ret; }
                 }
-
-                return 0;
             }
+            return 0;
         }
 
     default:
@@ -584,16 +582,19 @@ bool msgpack_object_equal(const msgpack_object x, const msgpack_object y)
 
     case MSGPACK_OBJECT_STR:
         return x.via.str.size == y.via.str.size &&
-            memcmp(x.via.str.ptr, y.via.str.ptr, x.via.str.size) == 0;
+            (x.via.str.size == 0 ||
+                memcmp(x.via.str.ptr, y.via.str.ptr, x.via.str.size) == 0);
 
     case MSGPACK_OBJECT_BIN:
         return x.via.bin.size == y.via.bin.size &&
-            memcmp(x.via.bin.ptr, y.via.bin.ptr, x.via.bin.size) == 0;
+            (x.via.bin.size == 0 ||
+                memcmp(x.via.bin.ptr, y.via.bin.ptr, x.via.bin.size) == 0);
 
     case MSGPACK_OBJECT_EXT:
         return x.via.ext.size == y.via.ext.size &&
             x.via.ext.type == y.via.ext.type &&
-            memcmp(x.via.ext.ptr, y.via.ext.ptr, x.via.ext.size) == 0;
+            (x.via.ext.size == 0 ||
+                memcmp(x.via.ext.ptr, y.via.ext.ptr, x.via.ext.size) == 0);
 
     case MSGPACK_OBJECT_ARRAY:
         if(x.via.array.size != y.via.array.size) {
