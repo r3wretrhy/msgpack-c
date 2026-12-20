@@ -190,17 +190,16 @@ static inline int template_callback_false(unpack_user* u, msgpack_object* o)
 /*
  * Optional, compile-time hardening limits for the number of elements an
  * array, or key/value pairs a map, may declare before its backing store is
- * allocated. They bound the up-front allocation that a tiny message can
- * request: a 5-byte array32/map32 header (e.g. 0xdf 0xff 0xff 0xff 0xff) can
- * otherwise ask for ~100-200 GB before a single element byte is read, which
- * makes a resource-exhaustion attack very cheap (see issue #1013).
+ * allocated. The parser already waits until the buffered bytes can hold the
+ * declared elements (one byte each, two per map pair) so a 5-byte
+ * array32/map32 header cannot request a multi-gigabyte zone by itself.
+ * These macros are a stricter cap on top of that: a non-zero value rejects
+ * a larger count with MSGPACK_UNPACK_PARSE_ERROR even when the payload is
+ * present.
  *
- * Both default to 0, which means "no limit" and preserves the previous
- * behavior exactly: with the default the checks below compile out entirely.
- * Define them to a non-zero value at build time
- * (e.g. -DMSGPACK_UNPACK_ARRAY_LIMIT=1000000) to reject any array or map
- * whose declared element count exceeds the limit with
- * MSGPACK_UNPACK_PARSE_ERROR.
+ * Both default to 0, which means "no extra cap": with the default the
+ * checks below compile out entirely. Define them at build time
+ * (e.g. -DMSGPACK_UNPACK_ARRAY_LIMIT=1000000) to enable the cap.
  */
 #ifndef MSGPACK_UNPACK_ARRAY_LIMIT
 #define MSGPACK_UNPACK_ARRAY_LIMIT 0

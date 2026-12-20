@@ -150,6 +150,18 @@ msgpack_unpack_func(int, _execute)(msgpack_unpack_struct(_context)* ctx, const c
         ++top; \
         goto _header_again
 
+/*
+ * p sits on the last byte of the container length. The payload starts at
+ * p+1. An array element is at least one byte and a map pair at least two,
+ * so a count the buffer cannot hold yet must not allocate. Rewind to the
+ * length (n) and wait; the saved cs/trail re-reads it when more bytes arrive.
+ */
+#define defer_unless_payload(count, per_element) \
+        if ((size_t)(count) > ((size_t)(pe - p) - 1) / (size_t)(per_element)) { \
+            p = (const unsigned char*)n; \
+            goto _out; \
+        }
+
 #define NEXT_CS(p) \
         ((unsigned int)*p & 0x1f)
 
@@ -360,24 +372,26 @@ msgpack_unpack_func(int, _execute)(msgpack_unpack_struct(_context)* ctx, const c
                 case MSGPACK_CS_ARRAY_16:{
                     uint16_t tmp;
                     _msgpack_load16(uint16_t,n,&tmp);
+                    defer_unless_payload(tmp, 1);
                     start_container(_array, tmp, MSGPACK_CT_ARRAY_ITEM);
                 }
                 case MSGPACK_CS_ARRAY_32:{
-                    /* FIXME security guard */
                     uint32_t tmp;
                     _msgpack_load32(uint32_t,n,&tmp);
+                    defer_unless_payload(tmp, 1);
                     start_container(_array, tmp, MSGPACK_CT_ARRAY_ITEM);
                 }
 
                 case MSGPACK_CS_MAP_16:{
                     uint16_t tmp;
                     _msgpack_load16(uint16_t,n,&tmp);
+                    defer_unless_payload(tmp, 2);
                     start_container(_map, tmp, MSGPACK_CT_MAP_KEY);
                 }
                 case MSGPACK_CS_MAP_32:{
-                    /* FIXME security guard */
                     uint32_t tmp;
                     _msgpack_load32(uint32_t,n,&tmp);
+                    defer_unless_payload(tmp, 2);
                     start_container(_map, tmp, MSGPACK_CT_MAP_KEY);
                 }
 
@@ -466,6 +480,7 @@ msgpack_unpack_func(int, _execute)(msgpack_unpack_struct(_context)* ctx, const c
 #undef again_fixed_trail
 #undef again_fixed_trail_if_zero
 #undef start_container
+#undef defer_unless_payload
 
 #undef NEXT_CS
 
