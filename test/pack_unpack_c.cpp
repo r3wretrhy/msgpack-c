@@ -101,3 +101,35 @@ TEST(pack, insufficient)
     msgpack_sbuffer_free(sbuf);
     msgpack_packer_free(pk);
 }
+
+TEST(object, equal_and_pack_empty_null_payloads)
+{
+    msgpack_object a, b;
+
+    msgpack_object_init_str(&a, NULL, 0);
+    msgpack_object_init_str(&b, "", 0);
+    EXPECT_TRUE(msgpack_object_equal(a, a));
+    EXPECT_TRUE(msgpack_object_equal(a, b));
+
+    msgpack_object_init_bin(&a, NULL, 0);
+    msgpack_object_init_bin(&b, "", 0);
+    EXPECT_TRUE(msgpack_object_equal(a, a));
+    EXPECT_TRUE(msgpack_object_equal(a, b));
+
+    msgpack_object_init_ext(&a, 1, NULL, 0);
+    msgpack_object_init_ext(&b, 1, "", 0);
+    EXPECT_TRUE(msgpack_object_equal(a, a));
+    EXPECT_TRUE(msgpack_object_equal(a, b));
+
+    msgpack_sbuffer sbuf;
+    msgpack_sbuffer_init(&sbuf);
+    msgpack_packer pk;
+    msgpack_packer_init(&pk, &sbuf, msgpack_sbuffer_write);
+
+    msgpack_object_init_array(&a, NULL, 0);
+    EXPECT_EQ(0, msgpack_pack_object(&pk, a));
+    msgpack_object_init_map(&b, NULL, 0);
+    EXPECT_EQ(0, msgpack_pack_object(&pk, b));
+
+    msgpack_sbuffer_destroy(&sbuf);
+}
