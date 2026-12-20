@@ -283,3 +283,132 @@ TEST(streaming, reset_zone_with_lazy_zone)
     msgpack_unpacker_destroy(&mpac);
     msgpack_sbuffer_destroy(&sbuf);
 }
+
+TEST(streaming, array32_and_map32_wait_for_payload)
+{
+    const char array_msg[] = {
+        '\xdd', '\x00', '\x00', '\x00', '\x03',
+        '\xc0', '\xc0', '\xc0'
+    };
+    msgpack_unpacker mpac;
+    ASSERT_TRUE(msgpack_unpacker_init(&mpac, 32));
+    msgpack_unpacked result;
+    msgpack_unpacked_init(&result);
+
+    /* header, then a single nil: still short of 3 elements, so no zone */
+    for (size_t i = 0; i < 6; ++i) {
+        ASSERT_TRUE(msgpack_unpacker_reserve_buffer(&mpac, 1));
+        memcpy(msgpack_unpacker_buffer(&mpac), array_msg + i, 1);
+        msgpack_unpacker_buffer_consumed(&mpac, 1);
+        EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, msgpack_unpacker_next(&mpac, &result));
+        EXPECT_TRUE(mpac.z == NULL);
+    }
+
+    ASSERT_TRUE(msgpack_unpacker_reserve_buffer(&mpac, 2));
+    memcpy(msgpack_unpacker_buffer(&mpac), array_msg + 6, 2);
+    msgpack_unpacker_buffer_consumed(&mpac, 2);
+    ASSERT_EQ(MSGPACK_UNPACK_SUCCESS, msgpack_unpacker_next(&mpac, &result));
+    EXPECT_EQ(MSGPACK_OBJECT_ARRAY, result.data.type);
+    EXPECT_EQ(3u, result.data.via.array.size);
+    EXPECT_EQ(MSGPACK_OBJECT_NIL, result.data.via.array.ptr[0].type);
+    EXPECT_EQ(MSGPACK_OBJECT_NIL, result.data.via.array.ptr[1].type);
+    EXPECT_EQ(MSGPACK_OBJECT_NIL, result.data.via.array.ptr[2].type);
+
+    msgpack_unpacked_destroy(&result);
+    msgpack_unpacker_destroy(&mpac);
+
+    /* map32 of one pair needs two payload bytes, not one */
+    const char map_msg[] = {
+        '\xdf', '\x00', '\x00', '\x00', '\x01',
+        '\x01', '\x02'
+    };
+    ASSERT_TRUE(msgpack_unpacker_init(&mpac, 32));
+    msgpack_unpacked_init(&result);
+
+    ASSERT_TRUE(msgpack_unpacker_reserve_buffer(&mpac, 5));
+    memcpy(msgpack_unpacker_buffer(&mpac), map_msg, 5);
+    msgpack_unpacker_buffer_consumed(&mpac, 5);
+    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, msgpack_unpacker_next(&mpac, &result));
+    EXPECT_TRUE(mpac.z == NULL);
+
+    ASSERT_TRUE(msgpack_unpacker_reserve_buffer(&mpac, 1));
+    memcpy(msgpack_unpacker_buffer(&mpac), map_msg + 5, 1);
+    msgpack_unpacker_buffer_consumed(&mpac, 1);
+    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, msgpack_unpacker_next(&mpac, &result));
+    EXPECT_TRUE(mpac.z == NULL);
+
+    ASSERT_TRUE(msgpack_unpacker_reserve_buffer(&mpac, 1));
+    memcpy(msgpack_unpacker_buffer(&mpac), map_msg + 6, 1);
+    msgpack_unpacker_buffer_consumed(&mpac, 1);
+    ASSERT_EQ(MSGPACK_UNPACK_SUCCESS, msgpack_unpacker_next(&mpac, &result));
+    EXPECT_EQ(MSGPACK_OBJECT_MAP, result.data.type);
+    EXPECT_EQ(1u, result.data.via.map.size);
+    EXPECT_EQ(1u, result.data.via.map.ptr[0].key.via.u64);
+    EXPECT_EQ(2u, result.data.via.map.ptr[0].val.via.u64);
+
+    msgpack_unpacked_destroy(&result);
+    msgpack_unpacker_destroy(&mpac);
+}
+
+TEST(streaming, array32_starts_when_one_byte_is_buffered)
+{
+    /* array32 of one str8. The str header is enough to size the array;
+     * the characters themselves can arrive later. */
+    const char head[] = { '\xdd', '\x00', '\x00', '\x00', '\x01', '\xa4' };
+    const char body[] = { 'a', 'b', 'c', 'd' };
+
+    msgpack_unpacker mpac;
+    ASSERT_TRUE(msgpack_unpacker_init(&mpac, 64));
+    msgpack_unpacked result;
+    msgpack_unpacked_init(&result);
+
+    ASSERT_TRUE(msgpack_unpacker_reserve_buffer(&mpac, 5));
+    memcpy(msgpack_unpacker_buffer(&mpac), head, 5);
+    msgpack_unpacker_buffer_consumed(&mpac, 5);
+    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, msgpack_unpacker_next(&mpac, &result));
+    EXPECT_TRUE(mpac.z == NULL);
+
+    ASSERT_TRUE(msgpack_unpacker_reserve_buffer(&mpac, 1));
+    memcpy(msgpack_unpacker_buffer(&mpac), head + 5, 1);
+    msgpack_unpacker_buffer_consumed(&mpac, 1);
+    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, msgpack_unpacker_next(&mpac, &result));
+    EXPECT_TRUE(mpac.z != NULL);
+
+    ASSERT_TRUE(msgpack_unpacker_reserve_buffer(&mpac, sizeof(body)));
+    memcpy(msgpack_unpacker_buffer(&mpac), body, sizeof(body));
+    msgpack_unpacker_buffer_consumed(&mpac, sizeof(body));
+    ASSERT_EQ(MSGPACK_UNPACK_SUCCESS, msgpack_unpacker_next(&mpac, &result));
+    EXPECT_EQ(1u, result.data.via.array.size);
+    EXPECT_EQ(MSGPACK_OBJECT_STR, result.data.via.array.ptr[0].type);
+    EXPECT_EQ(4u, result.data.via.array.ptr[0].via.str.size);
+    EXPECT_EQ(0, memcmp(result.data.via.array.ptr[0].via.str.ptr, "abcd", 4));
+
+    msgpack_unpacked_destroy(&result);
+    msgpack_unpacker_destroy(&mpac);
+}
+
+TEST(streaming, nested_array32_header_stays_small)
+{
+    /* fixarray of 1 whose only element is an array32 of 2^22 with no
+     * elements yet. The outer slot is tiny; the inner count must not be. */
+    const char raw[] = { '\x91', '\xdd', '\x00', '\x40', '\x00', '\x00' };
+    msgpack_unpacker mpac;
+    ASSERT_TRUE(msgpack_unpacker_init(&mpac, 64));
+    msgpack_unpacked result;
+    msgpack_unpacked_init(&result);
+
+    ASSERT_TRUE(msgpack_unpacker_reserve_buffer(&mpac, sizeof(raw)));
+    memcpy(msgpack_unpacker_buffer(&mpac), raw, sizeof(raw));
+    msgpack_unpacker_buffer_consumed(&mpac, sizeof(raw));
+    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, msgpack_unpacker_next(&mpac, &result));
+    ASSERT_TRUE(mpac.z != NULL);
+    EXPECT_LE(mpac.z->chunk_list.free, mpac.z->chunk_size);
+
+    /* asking again, with nothing new, must not grow the zone */
+    size_t free_before = mpac.z->chunk_list.free;
+    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, msgpack_unpacker_next(&mpac, &result));
+    EXPECT_EQ(free_before, mpac.z->chunk_list.free);
+
+    msgpack_unpacked_destroy(&result);
+    msgpack_unpacker_destroy(&mpac);
+}
